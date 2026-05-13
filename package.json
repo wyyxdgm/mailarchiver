@@ -6,9 +6,10 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "list": "node --loader ts-node/esm src/list-folders.ts",
-    "sync": "node --loader ts-node/esm src/sync-mail.ts",
-    "sync:inbox": "node --loader ts-node/esm src/sync-mail.ts --folder INBOX"
+    "list": "npx tsx src/list-folders.ts",
+    "sync": "npx tsx src/sync-mail.ts",
+    "sync:inbox": "npx tsx src/sync-mail.ts --folder INBOX",
+    "test": "npx tsx src/test-simple.ts"
   },
   "dependencies": {
     "imapflow": "^1.0.186",

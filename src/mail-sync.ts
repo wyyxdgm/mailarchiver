@@ -1,10 +1,11 @@
 import { ImapFlow } from 'imapflow';
-import { simpleParser, ParsedMail, Attachment } from 'mailparser';
+import { simpleParser, Attachment } from 'mailparser';
 import { writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import dayjs from 'dayjs';
 import chalk from 'chalk';
 import { MailDatabase } from './database.js';
+import { createHash } from 'crypto';
 
 export interface MailConfig {
   account: string;
@@ -46,21 +47,29 @@ export class MailSync {
     try {
       const folders: Array<{ name: string; delimiter: string; flags: string; total: number; unseen: number }> = [];
       
-      for await (const folder of this.client.listTree()) {
-        const mailbox = await this.client.mailboxOpen(folder.path, { readOnly: true });
-        folders.push({
-          name: folder.path,
-          delimiter: folder.delimiter || '/',
-          flags: folder.flags?.join(',') || '',
-          total: mailbox.exists || 0,
-          unseen: mailbox.unseen || 0
-        });
-        await this.client.mailboxClose();
+      for await (const folder of this.client.list()) {
+        try {
+          const mailbox = await this.client.mailboxOpen(folder.path, { readOnly: true });
+          folders.push({
+            name: folder.path,
+            delimiter: folder.delimiter || '/',
+            flags: (folder.flags as string[])?.join(',') || '',
+            total: mailbox.exists || 0,
+            unseen: mailbox.unseen || 0
+          });
+          await this.client.mailboxClose();
+        } catch (e) {
+          folders.push({
+            name: folder.path,
+            delimiter: folder.delimiter || '/',
+            flags: (folder.flags as string[])?.join(',') || '',
+            total: 0,
+            unseen: 0
+          });
+        }
       }
       
-      // 保存到数据库
       this.db.saveFolders(folders);
-      
       return folders;
     } finally {
       await this.client.logout();
@@ -80,7 +89,6 @@ export class MailSync {
       
       console.log(chalk.dim(`文件夹 ${folderName} 共有 ${totalMessages} 封邮件`));
       
-      // 获取同步状态
       const syncState = this.db.getSyncState(folderName);
       const lastSyncedUid = syncState?.last_uid || 0;
       const alreadySynced = this.db.getSyncedCount(folderName);
@@ -90,7 +98,6 @@ export class MailSync {
         console.log(chalk.yellow('将从断点继续同步...'));
       }
       
-      // 获取所有邮件 UID
       const allUids = await this.client.search({ all: true }, { uid: true }) as number[];
       
       if (!allUids || allUids.length === 0) {
@@ -98,7 +105,6 @@ export class MailSync {
         return;
       }
       
-      // 过滤出需要同步的 UID（大于上次同步的 UID）
       const uidsToSync = allUids.filter(uid => uid > lastSyncedUid);
       
       console.log(chalk.cyan(`需要同步 ${uidsToSync.length} 封新邮件`));
@@ -108,7 +114,6 @@ export class MailSync {
         return;
       }
       
-      // 分批同步
       let syncedCount = alreadySynced;
       let lastUid = lastSyncedUid;
       
@@ -136,17 +141,14 @@ export class MailSync {
           }
         }
         
-        // 更新同步状态
         this.db.updateSyncState(folderName, lastUid, totalMessages, syncedCount);
         
-        // 显示进度
         const progress = ((syncedCount / totalMessages) * 100).toFixed(1);
         console.log(chalk.green(`✓ 进度: ${syncedCount}/${totalMessages} (${progress}%)`));
       }
       
       console.log(chalk.green.bold(`\n✓ 同步完成！共同步 ${syncedCount} 封邮件`));
       
-      // 显示统计
       const stats = this.db.getStats();
       console.log(chalk.dim(`数据库统计: ${stats.totalEmails} 封邮件, ${stats.totalAttachments} 个附件`));
       
@@ -160,10 +162,8 @@ export class MailSync {
     const source = message.source;
     if (!source) return;
     
-    // 解析邮件
-    const parsed: ParsedMail = await simpleParser(source);
+    const parsed = await simpleParser(source);
     
-    // 插入邮件记录
     const emailId = this.db.insertEmail({
       uid: message.uid,
       folder: folder,
@@ -177,11 +177,10 @@ export class MailSync {
       internal_date: message.internalDate ? dayjs(message.internalDate).format('YYYY-MM-DD HH:mm:ss') : null,
       text_body: parsed.text || null,
       html_body: parsed.html || null,
-      flags: message.flags?.join(',') || null,
+      flags: Array.isArray(message.flags) ? message.flags.join(',') : String(message.flags || ''),
       size: Buffer.byteLength(source, 'utf8')
     });
     
-    // 处理附件
     if (parsed.attachments && parsed.attachments.length > 0) {
       await this.processAttachments(parsed.attachments, emailId, message.uid);
     }
@@ -189,7 +188,6 @@ export class MailSync {
 
   // 处理附件
   private async processAttachments(attachments: Attachment[], emailId: number, uid: number): Promise<void> {
-    // 为每封邮件创建单独的附件目录
     const emailAttachDir = join(this.attachmentsDir, `${uid}`);
     if (!existsSync(emailAttachDir)) {
       mkdirSync(emailAttachDir, { recursive: true });
@@ -201,13 +199,10 @@ export class MailSync {
         const safeFilename = this.sanitizeFilename(filename);
         const filePath = join(emailAttachDir, safeFilename);
         
-        // 保存附件文件
         writeFileSync(filePath, attachment.content);
         
-        // 计算校验和
-        const checksum = this.calculateChecksum(attachment.content);
+        const checksum = createHash('md5').update(attachment.content).digest('hex');
         
-        // 插入附件记录
         this.db.insertAttachment({
           email_id: emailId,
           filename: filename,
@@ -230,12 +225,6 @@ export class MailSync {
       .replace(/[<>:"/\\|?*]/g, '_')
       .replace(/\s+/g, '_')
       .substring(0, 200);
-  }
-
-  // 计算校验和
-  private calculateChecksum(buffer: Buffer): string {
-    const crypto = await import('crypto');
-    return crypto.createHash('md5').update(buffer).digest('hex');
   }
 
   // 关闭连接
