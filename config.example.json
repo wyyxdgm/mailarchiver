@@ -1,0 +1,7 @@
+{
+  "account": "your@email.com",
+  "password": "your_app_password",
+  "host": "imap.example.com",
+  "port": 993,
+  "tls": true
+}
