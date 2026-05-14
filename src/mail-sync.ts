@@ -16,7 +16,6 @@ export interface MailConfig {
 }
 
 export class MailSync {
-  private client: ImapFlow;
   private db: MailDatabase;
   private config: MailConfig;
   private attachmentsDir: string;
@@ -25,14 +24,16 @@ export class MailSync {
     this.config = config;
     this.db = new MailDatabase();
     this.attachmentsDir = this.db.getAttachmentsDir();
-    
-    this.client = new ImapFlow({
-      host: config.host,
-      port: config.port,
-      secure: config.tls,
+  }
+  
+  private createClient(): ImapFlow {
+    return new ImapFlow({
+      host: this.config.host,
+      port: this.config.port,
+      secure: this.config.tls,
       auth: {
-        user: config.account,
-        pass: config.password,
+        user: this.config.account,
+        pass: this.config.password,
       },
       logger: false,
       emitLogs: false,
@@ -41,28 +42,29 @@ export class MailSync {
 
   // 列出所有文件夹
   async listFolders(): Promise<Array<{ name: string; delimiter: string; flags: string; total: number; unseen: number }>> {
-    await this.client.connect();
+    const client = this.createClient();
+    await client.connect();
     console.log(chalk.green('✓ 已连接到邮箱服务器'));
     
     try {
       const folders: Array<{ name: string; delimiter: string; flags: string; total: number; unseen: number }> = [];
       
-      for await (const folder of this.client.list()) {
+      for await (const folder of await client.list()) {
         try {
-          const mailbox = await this.client.mailboxOpen(folder.path, { readOnly: true });
+          const mailbox = await client.mailboxOpen(folder.path, { readOnly: true });
           folders.push({
             name: folder.path,
             delimiter: folder.delimiter || '/',
-            flags: (folder.flags as string[])?.join(',') || '',
+            flags: (folder.flags instanceof Set) ? Array.from(folder.flags).join(',') : (folder.flags as string[])?.join(',') || '',
             total: mailbox.exists || 0,
-            unseen: mailbox.unseen || 0
+            unseen: (mailbox as any).unseen || 0
           });
-          await this.client.mailboxClose();
+          await client.mailboxClose();
         } catch (e) {
           folders.push({
             name: folder.path,
             delimiter: folder.delimiter || '/',
-            flags: (folder.flags as string[])?.join(',') || '',
+            flags: (folder.flags instanceof Set) ? Array.from(folder.flags).join(',') : (folder.flags as string[])?.join(',') || '',
             total: 0,
             unseen: 0
           });
@@ -72,7 +74,7 @@ export class MailSync {
       this.db.saveFolders(folders);
       return folders;
     } finally {
-      await this.client.logout();
+      await client.logout();
     }
   }
 
@@ -80,11 +82,12 @@ export class MailSync {
   async syncFolder(folderName: string = 'INBOX', batchSize: number = 100): Promise<void> {
     console.log(chalk.cyan(`开始同步文件夹: ${folderName}`));
     
-    await this.client.connect();
+    const client = this.createClient();
+    await client.connect();
     console.log(chalk.green('✓ 已连接到邮箱服务器'));
     
     try {
-      const mailbox = await this.client.mailboxOpen(folderName, { readOnly: true });
+      const mailbox = await client.mailboxOpen(folderName, { readOnly: true });
       const totalMessages = mailbox.exists || 0;
       
       console.log(chalk.dim(`文件夹 ${folderName} 共有 ${totalMessages} 封邮件`));
@@ -98,7 +101,7 @@ export class MailSync {
         console.log(chalk.yellow('将从断点继续同步...'));
       }
       
-      const allUids = await this.client.search({ all: true }, { uid: true }) as number[];
+      const allUids = await client.search({ all: true }, { uid: true }) as number[];
       
       if (!allUids || allUids.length === 0) {
         console.log(chalk.dim('没有邮件需要同步'));
@@ -123,7 +126,7 @@ export class MailSync {
         
         for (const uid of batch) {
           try {
-            const message = await this.client.fetchOne(uid, {
+            const message = await client.fetchOne(uid, {
               uid: true,
               envelope: true,
               source: true,
@@ -153,7 +156,7 @@ export class MailSync {
       console.log(chalk.dim(`数据库统计: ${stats.totalEmails} 封邮件, ${stats.totalAttachments} 个附件`));
       
     } finally {
-      await this.client.logout();
+      await client.logout();
     }
   }
 
@@ -164,15 +167,21 @@ export class MailSync {
     
     const parsed = await simpleParser(source);
     
+    const fromValue = parsed.from as any;
+    const toValue = parsed.to as any;
+    const ccValue = parsed.cc as any;
+    
     const emailId = this.db.insertEmail({
       uid: message.uid,
       folder: folder,
       message_id: parsed.messageId || null,
       subject: parsed.subject || null,
-      from_address: parsed.from?.value?.[0]?.address || null,
-      from_name: parsed.from?.value?.[0]?.name || null,
-      to_address: parsed.to?.value?.map((v: any) => v.address).filter(Boolean).join(', ') || null,
-      cc_address: parsed.cc?.value?.map((v: any) => v.address).filter(Boolean).join(', ') || null,
+      from_address: fromValue?.value?.[0]?.address || fromValue?.[0]?.address || null,
+      from_name: fromValue?.value?.[0]?.name || fromValue?.[0]?.name || null,
+      to_address: toValue?.value?.map((v: any) => v.address).filter(Boolean).join(', ') || 
+                  (Array.isArray(toValue) ? toValue.map((v: any) => v.address).filter(Boolean).join(', ') : null) || null,
+      cc_address: ccValue?.value?.map((v: any) => v.address).filter(Boolean).join(', ') || 
+                 (Array.isArray(ccValue) ? ccValue.map((v: any) => v.address).filter(Boolean).join(', ') : null) || null,
       date: parsed.date ? dayjs(parsed.date).format('YYYY-MM-DD HH:mm:ss') : null,
       internal_date: message.internalDate ? dayjs(message.internalDate).format('YYYY-MM-DD HH:mm:ss') : null,
       text_body: parsed.text || null,

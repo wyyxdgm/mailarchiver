@@ -1,9 +1,34 @@
+# Dependencies
 node_modules/
 dist/
+
+# Database & Data (contains emails - privacy sensitive)
 *.db
 *.db-journal
 *.db-shm
 *.db-wal
 data/
 attachments/
+
+# Config (contains email password - DO NOT COMMIT)
 config.json
+config.*.json
+
+# IDE & Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment files
+.env
+.env.*
