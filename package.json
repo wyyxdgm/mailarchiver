@@ -1,7 +1,7 @@
 {
-  "name": "mailtools",
+  "name": "mailarchiver",
   "version": "1.0.0",
-  "description": "邮件全量同步工具，支持断点续传",
+  "description": "📧 Lightweight IMAP email backup tool with resume support - 轻量级 IMAP 邮件备份工具，支持断点续传",
   "main": "dist/index.js",
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "list": "npx tsx src/list-folders.ts",
     "sync": "npx tsx src/sync-mail.ts",
     "sync:inbox": "npx tsx src/sync-mail.ts --folder INBOX",
+    "sync:all": "npx tsx src/sync-all.ts",
     "test": "npx tsx src/test-simple.ts"
   },
   "dependencies": {
